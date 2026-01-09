@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hệ Thống Giám Sát Thiết Bị - Admin Panel</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 2em;
+            margin-bottom: 10px;
+        }
+        
+        .login-section {
+            padding: 40px;
+            text-align: center;
+        }
+        
+        .admin-section {
+            display: none;
+            padding: 30px;
+        }
+        
+        .admin-section.active {
+            display: block;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+            text-align: left;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #333;
+        }
+        
+        input, select, button {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+        
+        input:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            transition: transform 0.2s;
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        
+        button:active {
+            transform: translateY(0);
+        }
+        
+        .user-info {
+            background: #f5f5f5;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #f9f9f9;
+            border-radius: 5px;
+        }
+        
+        .section h2 {
+            color: #667eea;
+            margin-bottom: 15px;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 10px;
+        }
+        
+        .device-list, .command-list, .data-list, .log-list {
+            max-height: 400px;
+            overflow-y: auto;
+            margin-top: 15px;
+        }
+        
+        .device-item, .command-item, .data-item, .log-item {
+            background: white;
+            padding: 15px;
+            margin-bottom: 10px;
+            border-radius: 5px;
+            border-left: 4px solid #667eea;
+        }
+        
+        .status {
+            display: inline-block;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        
+        .status.active {
+            background: #4caf50;
+            color: white;
+        }
+        
+        .status.pending {
+            background: #ff9800;
+            color: white;
+        }
+        
+        .status.completed {
+            background: #2196f3;
+            color: white;
+        }
+        
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        
+        .btn-group button {
+            flex: 1;
+        }
+        
+        .btn-small {
+            padding: 8px 15px;
+            font-size: 14px;
+        }
+        
+        .message {
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+            display: none;
+        }
+        
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        
+        .message.show {
+            display: block;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+        
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        
+        th {
+            background: #667eea;
+            color: white;
+            font-weight: bold;
+        }
+        
+        tr:hover {
+            background: #f5f5f5;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔒 Hệ Thống Giám Sát Thiết Bị</h1>
+            <p>Admin Panel - Bảo Mật Thông Tin</p>
+        </div>
+        
+        <!-- Login Section -->
+        <div class="login-section" id="loginSection">
+            <h2>Đăng Nhập</h2>
+            <div class="message" id="loginMessage"></div>
+            <form id="loginForm">
+                <div class="form-group">
+                    <label>Username:</label>
+                    <input type="text" id="username" required>
+                </div>
+                <div class="form-group">
+                    <label>Password:</label>
+                    <input type="password" id="password" required>
+                </div>
+                <button type="submit">Đăng Nhập</button>
+            </form>
+            <p style="margin-top: 20px; color: #666;">
+                Demo: admin / admin123
+            </p>
+        </div>
+        
+        <!-- Admin Section -->
+        <div class="admin-section" id="adminSection">
+            <div class="user-info">
+                <div>
+                    <strong>User:</strong> <span id="currentUser"></span> | 
+                    <strong>Role:</strong> <span id="currentRole"></span>
+                </div>
+                <button class="btn-small" onclick="logout()">Đăng Xuất</button>
+            </div>
+            
+            <div class="message" id="message"></div>
+            
+            <!-- Devices Section -->
+            <div class="section">
+                <h2>📱 Quản Lý Thiết Bị</h2>
+                <button onclick="loadDevices()">Tải Lại Danh Sách</button>
+                <div class="device-list" id="deviceList"></div>
+            </div>
+            
+            <!-- Commands Section -->
+            <div class="section">
+                <h2>⚡ Gửi Lệnh</h2>
+                <div class="form-group">
+                    <label>Device ID:</label>
+                    <input type="text" id="commandDeviceId" placeholder="Nhập Device ID">
+                </div>
+                <div class="form-group">
+                    <label>Lệnh:</label>
+                    <select id="commandType">
+                        <option value="check_internet">Kiểm tra Internet</option>
+                        <option value="screenshot">Chụp màn hình</option>
+                        <option value="camera">Chụp camera</option>
+                        <option value="location">Lấy vị trí</option>
+                    </select>
+                </div>
+                <button onclick="issueCommand()">Gửi Lệnh</button>
+            </div>
+            
+            <!-- Monitoring Data Section -->
+            <div class="section">
+                <h2>📊 Dữ Liệu Giám Sát</h2>
+                <div class="form-group">
+                    <label>Device ID (tùy chọn):</label>
+                    <input type="text" id="filterDeviceId" placeholder="Để trống để xem tất cả">
+                </div>
+                <button onclick="loadMonitoringData()">Tải Dữ Liệu</button>
+                <div class="data-list" id="dataList"></div>
+            </div>
+            
+            <!-- Audit Logs Section -->
+            <div class="section">
+                <h2>📝 Audit Logs</h2>
+                <button onclick="loadAuditLogs()">Tải Logs</button>
+                <div class="log-list" id="logList"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // Tự động detect API URL dựa trên hostname hiện tại
+        const getApiUrl = () => {
+            const hostname = window.location.hostname;
+            const port = window.location.port || '5000';
+            // Nếu là Android Emulator (10.0.2.2) hoặc IP khác, dùng hostname đó
+            // Nếu là localhost, dùng localhost
+            return `http://${hostname}:${port}/api`;
+        };
+        const API_URL = getApiUrl();
+        let authToken = null;
+        
+        // Login
+        document.getElementById('loginForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = document.getElementById('username').value.trim();
+            const password = document.getElementById('password').value;
+            
+            console.log('Login attempt:', {username, passwordLength: password.length, apiUrl: API_URL});
+            
+            try {
+                const response = await fetch(`${API_URL}/auth/login`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({username, password}),
+                    mode: 'cors'
+                });
+                
+                console.log('Response status:', response.status);
+                const data = await response.json();
+                console.log('Response data:', data);
+                
+                if (response.ok) {
+                    authToken = data.token;
+                    document.getElementById('currentUser').textContent = data.username;
+                    document.getElementById('currentRole').textContent = data.role;
+                    document.getElementById('loginSection').style.display = 'none';
+                    document.getElementById('adminSection').classList.add('active');
+                    
+                    // Load data
+                    loadDevices();
+                    loadMonitoringData();
+                    loadAuditLogs();
+                } else {
+                    showMessage('loginMessage', data.error, 'error');
+                }
+            } catch (error) {
+                showMessage('loginMessage', 'Lỗi kết nối: ' + error.message, 'error');
+            }
+        });
+        
+        // Logout
+        function logout() {
+            authToken = null;
+            document.getElementById('loginSection').style.display = 'block';
+            document.getElementById('adminSection').classList.remove('active');
+        }
+        
+        // Show message
+        function showMessage(elementId, message, type) {
+            const element = document.getElementById(elementId);
+            element.textContent = message;
+            element.className = `message ${type} show`;
+            setTimeout(() => {
+                element.classList.remove('show');
+            }, 5000);
+        }
+        
+        // Load devices
+        async function loadDevices() {
+            try {
+                const response = await fetch(`${API_URL}/admin/devices`, {
+                    headers: {'Authorization': `Bearer ${authToken}`},
+                    mode: 'cors'
+                });
+                const data = await response.json();
+                
+                if (response.ok) {
+                    const list = document.getElementById('deviceList');
+                    if (data.devices.length === 0) {
+                        list.innerHTML = '<p>Chưa có thiết bị nào</p>';
+                    } else {
+                        list.innerHTML = data.devices.map(device => {
+                            const statusClass = device.status === 'online' ? 'active' : 
+                                               device.status === 'offline' ? 'pending' : 'pending';
+                            const statusText = device.status === 'online' ? 'Online' : 
+                                              device.status === 'offline' ? 'Offline' : 'Unknown';
+                            return `
+                            <div class="device-item">
+                                <strong>Device ID:</strong> ${device.device_id}<br>
+                                <strong>Status:</strong> <span class="status ${statusClass}">${statusText}</span><br>
+                                <strong>Last Seen:</strong> ${device.last_seen || 'N/A'}<br>
+                                <strong>Pending Commands:</strong> ${device.pending_commands_count || 0}
+                            </div>
+                        `;
+                        }).join('');
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading devices:', error);
+            }
+        }
+        
+        // Issue command
+        async function issueCommand() {
+            const deviceId = document.getElementById('commandDeviceId').value;
+            const command = document.getElementById('commandType').value;
+            
+            if (!deviceId) {
+                showMessage('message', 'Vui lòng nhập Device ID', 'error');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${API_URL}/admin/commands`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${authToken}`
+                    },
+                    body: JSON.stringify({device_id: deviceId, command}),
+                    mode: 'cors'
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    let message = data.message || 'Lệnh đã được gửi thành công!';
+                    if (data.device_status === 'offline') {
+                        message += ' (Thiết bị đang offline, lệnh sẽ được thực thi khi thiết bị online)';
+                        showMessage('message', message, 'success');
+                    } else {
+                        showMessage('message', message, 'success');
+                    }
+                    document.getElementById('commandDeviceId').value = '';
+                    // Reload devices để cập nhật status
+                    setTimeout(() => loadDevices(), 1000);
+                } else {
+                    showMessage('message', data.error, 'error');
+                }
+            } catch (error) {
+                showMessage('message', 'Lỗi: ' + error.message, 'error');
+            }
+        }
+        
+        // Load monitoring data
+        async function loadMonitoringData() {
+            const deviceId = document.getElementById('filterDeviceId').value;
+            const url = `${API_URL}/admin/monitoring-data${deviceId ? '?device_id=' + deviceId : ''}`;
+            
+            try {
+                const response = await fetch(url, {
+                    headers: {'Authorization': `Bearer ${authToken}`}
+                });
+                const data = await response.json();
+                
+                if (response.ok) {
+                    const list = document.getElementById('dataList');
+                    if (data.data.length === 0) {
+                        list.innerHTML = '<p>Chưa có dữ liệu</p>';
+                    } else {
+                        list.innerHTML = `
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Device ID</th>
+                                        <th>Loại</th>
+                                        <th>Thời gian</th>
+                                        <th>Chi tiết</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${data.data.map(item => {
+                                        let details = 'N/A';
+                                        if (item.file_path) {
+                                            const path = item.file_path.replace(/\\/g, '/');
+                                            const filename = path.split('/').pop();
+                                            details = `<button onclick="viewFile('${filename}')" class="btn-small">Xem file</button>`;
+                                        } else if (item.data_content) {
+                                            try {
+                                                const content = typeof item.data_content === 'string' ? JSON.parse(item.data_content) : item.data_content;
+                                                if (item.data_type === 'location') {
+                                                    details = `Lat: ${content.latitude || 'N/A'}, Lon: ${content.longitude || 'N/A'}, Acc: ${content.accuracy || 'N/A'}m`;
+                                                } else if (item.data_type === 'internet_status') {
+                                                    details = `Status: <strong>${content.status || 'N/A'}</strong>`;
+                                                } else {
+                                                    details = `<pre style="font-size:12px; max-width:300px; overflow:auto;">${JSON.stringify(content, null, 2)}</pre>`;
+                                                }
+                                            } catch (e) {
+                                                details = item.data_content.substring(0, 50) + (item.data_content.length > 50 ? '...' : '');
+                                            }
+                                        }
+                                        return `
+                                        <tr>
+                                            <td>${item.device_id}</td>
+                                            <td>${item.data_type}</td>
+                                            <td>${item.received_at}</td>
+                                            <td>${details}</td>
+                                        </tr>
+                                    `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        `;
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading data:', error);
+            }
+        }
+        
+        // View file with authentication
+        async function viewFile(filename) {
+            if (!authToken) {
+                showMessage('message', 'Vui lòng đăng nhập trước', 'error');
+                return;
+            }
+            
+            // Clean filename (remove any path)
+            const cleanFilename = filename.split('/').pop().split('\\').pop();
+            console.log('Viewing file:', cleanFilename);
+            
+            try {
+                const response = await fetch(`${API_URL}/admin/files/${encodeURIComponent(cleanFilename)}`, {
+                    headers: {'Authorization': `Bearer ${authToken}`},
+                    mode: 'cors'
+                });
+                
+                console.log('File response status:', response.status);
+                
+                if (response.ok) {
+                    // Get file as blob
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    
+                    // Open in new window with image display
+                    const newWindow = window.open('', '_blank');
+                    if (newWindow) {
+                        newWindow.document.write(`
+                            <!DOCTYPE html>
+                            <html>
+                                <head>
+                                    <title>${cleanFilename}</title>
+                                    <style>
+                                        body { margin: 0; padding: 20px; background: #f0f0f0; text-align: center; font-family: Arial, sans-serif; }
+                                        img { max-width: 100%; height: auto; border: 1px solid #ddd; box-shadow: 0 2px 8px rgba(0,0,0,0.1); border-radius: 5px; }
+                                        h2 { color: #333; margin-bottom: 20px; }
+                                    </style>
+                                </head>
+                                <body>
+                                    <h2>${cleanFilename}</h2>
+                                    <img src="${url}" alt="${cleanFilename}" />
+                                </body>
+                            </html>
+                        `);
+                        newWindow.document.close();
+                    } else {
+                        // Fallback: create download link
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = cleanFilename;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                    }
+                    
+                    // Clean up URL after a delay
+                    setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+                } else {
+                    const data = await response.json().catch(() => ({error: 'Unknown error'}));
+                    console.error('File error:', data);
+                    showMessage('message', data.error || 'Không thể tải file', 'error');
+                }
+            } catch (error) {
+                console.error('File fetch error:', error);
+                showMessage('message', 'Lỗi: ' + error.message, 'error');
+            }
+        }
+        
+        // Load audit logs
+        async function loadAuditLogs() {
+            try {
+                const response = await fetch(`${API_URL}/admin/audit-logs?limit=50`, {
+                    headers: {'Authorization': `Bearer ${authToken}`},
+                    mode: 'cors'
+                });
+                const data = await response.json();
+                
+                if (response.ok) {
+                    const list = document.getElementById('logList');
+                    if (data.logs.length === 0) {
+                        list.innerHTML = '<p>Chưa có logs</p>';
+                    } else {
+                        list.innerHTML = `
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Thời gian</th>
+                                        <th>User</th>
+                                        <th>Device ID</th>
+                                        <th>Hành động</th>
+                                        <th>IP</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${data.logs.map(log => {
+                                        // Hiển thị username nếu có, nếu không thì User ID
+                                        const userDisplay = log.username ? `${log.username} (ID: ${log.user_id || 'N/A'})` : (log.user_id ? `ID: ${log.user_id}` : 'N/A');
+                                        
+                                        // Hiển thị device_id hoặc thông tin nguồn login
+                                        let deviceDisplay = 'N/A';
+                                        if (log.device_id) {
+                                            deviceDisplay = log.device_id;
+                                        } else if (log.details) {
+                                            // Kiểm tra trong details xem có thông tin về source không
+                                            try {
+                                                const details = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
+                                                if (details.source === 'web_admin') {
+                                                    deviceDisplay = 'Web Admin';
+                                                } else if (details.device_id) {
+                                                    deviceDisplay = details.device_id;
+                                                }
+                                            } catch (e) {
+                                                // Nếu không parse được, giữ nguyên
+                                            }
+                                        }
+                                        
+                                        return `
+                                        <tr>
+                                            <td>${log.timestamp}</td>
+                                            <td>${userDisplay}</td>
+                                            <td>${deviceDisplay}</td>
+                                            <td>${log.action}</td>
+                                            <td>${log.ip_address || 'N/A'}</td>
+                                        </tr>
+                                    `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        `;
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading logs:', error);
+            }
+        }
+    </script>
+</body>
+</html>
