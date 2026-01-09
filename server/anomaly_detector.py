@@ -37,13 +37,21 @@ class AnomalyDetector:
             return f"device:{device_id}"
         return f"ip:{ip_address}"
     
-    def check_rate_limit(self, ip_address, device_id=None, endpoint=None):
+    def check_rate_limit(self, ip_address, device_id=None, endpoint=None, max_requests_per_minute=None):
         """
         Kiểm tra rate limit cho request
+        Args:
+            ip_address: IP address của client
+            device_id: Device ID (optional)
+            endpoint: Endpoint đang được gọi (optional)
+            max_requests_per_minute: Override rate limit cho endpoint cụ thể (optional)
         Returns: (allowed: bool, warning: bool, message: str)
         """
         with self.lock:
             identifier = self._get_identifier(ip_address, device_id)
+            
+            # Sử dụng rate limit tùy chỉnh nếu có, nếu không thì dùng mặc định
+            rate_limit = max_requests_per_minute if max_requests_per_minute is not None else self.MAX_REQUESTS_PER_MINUTE
             
             # Kiểm tra xem có bị block không
             if identifier in self.blocked:
@@ -68,8 +76,8 @@ class AnomalyDetector:
             # Đếm số request trong 1 phút
             request_count = len(self.request_history[identifier])
             
-            # Kiểm tra ngưỡng
-            if request_count > self.MAX_REQUESTS_PER_MINUTE:
+            # Kiểm tra ngưỡng (sử dụng rate_limit đã được set)
+            if request_count > rate_limit:
                 # Block identifier này
                 block_until = now + timedelta(minutes=self.BLOCK_DURATION_MINUTES)
                 self.blocked[identifier] = block_until
@@ -89,10 +97,10 @@ class AnomalyDetector:
                     'blocked_until': block_until.isoformat()
                 })
                 
-                return False, True, f"Rate limit exceeded ({request_count} requests/min). Blocked for {self.BLOCK_DURATION_MINUTES} minutes."
+                return False, True, f"Rate limit exceeded ({request_count} requests/min, limit: {rate_limit}). Blocked for {self.BLOCK_DURATION_MINUTES} minutes."
             
             # Cảnh báo nếu gần ngưỡng
-            if request_count >= self.MAX_REQUESTS_PER_MINUTE * 0.8:  # 80% ngưỡng
+            if request_count >= rate_limit * 0.8:  # 80% ngưỡng
                 warning_msg = (
                     f"[WARNING] High request rate: {identifier} "
                     f"made {request_count} requests in 1 minute"

@@ -35,11 +35,6 @@ def index():
     return render_template('index.html')
 
 
-@app.route('/api/health', methods=['GET'])
-def health_check():
-    """Health check endpoint"""
-    return jsonify({'status': 'ok', 'timestamp': datetime.now().isoformat()})
-
 @app.route('/api/admin/anomaly-stats', methods=['GET'])
 @require_auth
 @require_role('admin')
@@ -79,6 +74,14 @@ def register():
     db.log_audit(user_id, None, 'user_registered', {'username': username}, get_client_ip())
     
     return jsonify({'message': 'User registered successfully', 'user_id': user_id}), 201
+
+
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    """
+    Health check endpoint để kiểm tra server có đang chạy không
+    """
+    return jsonify({'status': 'ok', 'message': 'Server is running'}), 200
 
 
 @app.route('/api/auth/login', methods=['POST'])
@@ -273,13 +276,16 @@ def get_commands():
     
     ip_address = get_client_ip()
     
-    # Kiểm tra rate limit (10 requests/phút)
+    # Kiểm tra rate limit (30 requests/phút cho polling endpoint)
+    # Lưu ý: get_commands là endpoint polling nên cần rate limit cao hơn
     warning = False
     try:
+        # Sử dụng rate limit riêng cho polling endpoint (30 req/min thay vì 10)
         allowed, warning, rate_msg = anomaly_detector.check_rate_limit(
             ip_address, 
             device_id=device_id,
-            endpoint='/api/client/commands'
+            endpoint='/api/client/commands',
+            max_requests_per_minute=30  # Cho phép polling thường xuyên hơn
         )
         
         if not allowed:
@@ -301,12 +307,28 @@ def get_commands():
         print("[WARNING] anomaly_detector not available, skipping rate limit check")
         allowed = True
     
-    # Cập nhật last_seen để đánh dấu device đang online
+    # Kiểm tra trạng thái giám sát từ Android app
+    # Chỉ cập nhật last_seen nếu app đang giám sát
     conn = db.get_connection()
     cursor = conn.cursor()
-    cursor.execute('''
-        UPDATE devices SET last_seen = ? WHERE device_id = ?
-    ''', (datetime.now().isoformat(), device_id))
+    cursor.execute('SELECT is_monitoring FROM devices WHERE device_id = ?', (device_id,))
+    device_row = cursor.fetchone()
+    
+    if device_row:
+        is_monitoring = device_row['is_monitoring'] if device_row['is_monitoring'] is not None else 0
+        # Chỉ cập nhật last_seen nếu app đang giám sát
+        if is_monitoring:
+            cursor.execute('''
+                UPDATE devices SET last_seen = ? WHERE device_id = ?
+            ''', (datetime.now().isoformat(), device_id))
+        # Nếu không giám sát, không cập nhật last_seen (device sẽ hiển thị offline)
+    else:
+        # Device chưa tồn tại, tạo mới với is_monitoring = 0
+        cursor.execute('''
+            INSERT OR IGNORE INTO devices (device_id, registered_at, last_seen, is_monitoring)
+            VALUES (?, ?, ?, 0)
+        ''', (device_id, datetime.now().isoformat(), None))
+    
     conn.commit()
     conn.close()
     
@@ -342,6 +364,81 @@ def complete_command(command_id):
     )
     
     return jsonify({'message': 'Command marked as completed'}), 200
+
+
+@app.route('/api/client/monitoring-status', methods=['GET', 'POST'])
+@require_auth
+def monitoring_status():
+    """
+    GET: Client Python kiểm tra trạng thái giám sát
+    POST: Android app báo trạng thái giám sát (start/stop)
+    """
+    device_id = request.args.get('device_id') or (request.get_json() or {}).get('device_id')
+    
+    if not device_id:
+        return jsonify({'error': 'device_id required'}), 400
+    
+    # Kiểm tra consent
+    if not db.has_device_consent(device_id):
+        return jsonify({
+            'error': 'Device consent required',
+            'code': 'CONSENT_REQUIRED'
+        }), 403
+    
+    if request.method == 'GET':
+        # GET: Trả về trạng thái hiện tại
+        conn = db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('SELECT is_monitoring FROM devices WHERE device_id = ?', (device_id,))
+        row = cursor.fetchone()
+        conn.close()
+        
+        is_monitoring = 0
+        if row and row['is_monitoring'] is not None:
+            is_monitoring = row['is_monitoring']
+        
+        return jsonify({
+            'device_id': device_id,
+            'is_monitoring': bool(is_monitoring)
+        }), 200
+    
+    else:  # POST
+        # POST: Cập nhật trạng thái giám sát từ Android app
+        data = request.get_json()
+        is_monitoring = data.get('is_monitoring', False)  # True = đang giám sát, False = đã dừng
+        
+        # Cập nhật trạng thái giám sát
+        conn = db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE devices SET is_monitoring = ? WHERE device_id = ?
+        ''', (1 if is_monitoring else 0, device_id))
+        
+        # Nếu bắt đầu giám sát, cập nhật last_seen
+        if is_monitoring:
+            cursor.execute('''
+                UPDATE devices SET last_seen = ? WHERE device_id = ?
+            ''', (datetime.now().isoformat(), device_id))
+        
+        conn.commit()
+        conn.close()
+        
+        # Ghi audit log
+        db.log_audit(
+            request.current_user['user_id'],
+            device_id,
+            'monitoring_status_changed',
+            {'is_monitoring': is_monitoring},
+            get_client_ip()
+        )
+        
+        status_text = "bắt đầu" if is_monitoring else "dừng"
+        print(f"[MONITORING] Device {device_id} đã {status_text} giám sát")
+        
+        return jsonify({
+            'message': f'Monitoring status updated: {"started" if is_monitoring else "stopped"}',
+            'is_monitoring': is_monitoring
+        }), 200
 
 
 @app.route('/api/client/data', methods=['POST'])

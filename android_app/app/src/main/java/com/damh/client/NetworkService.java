@@ -118,11 +118,101 @@ public class NetworkService {
         callback.onResult(true);
     }
     
+    /**
+     * Lấy trạng thái giám sát từ server
+     * @param deviceId Device ID
+     * @param callback Callback để nhận kết quả
+     */
+    public void getMonitoringStatus(String deviceId, MonitoringStatusCallback callback) {
+        if (token == null) {
+            callback.onStatus(false);
+            return;
+        }
+        
+        Request request = new Request.Builder()
+            .url(serverUrl + "/client/monitoring-status?device_id=" + deviceId)
+            .addHeader("Authorization", "Bearer " + token)
+            .get()
+            .build();
+        
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                Log.e(TAG, "Get monitoring status error", e);
+                callback.onStatus(false);
+            }
+            
+            @Override
+            public void onResponse(Call call, Response response) throws IOException {
+                if (response.isSuccessful()) {
+                    try {
+                        String responseBody = response.body().string();
+                        JSONObject json = new JSONObject(responseBody);
+                        boolean isMonitoring = json.optBoolean("is_monitoring", false);
+                        callback.onStatus(isMonitoring);
+                    } catch (Exception e) {
+                        Log.e(TAG, "Parse monitoring status error", e);
+                        callback.onStatus(false);
+                    }
+                } else {
+                    callback.onStatus(false);
+                }
+            }
+        });
+    }
+    
+    /**
+     * Cập nhật trạng thái giám sát lên server
+     * @param deviceId Device ID
+     * @param isMonitoring true = bắt đầu giám sát, false = dừng giám sát
+     */
+    public void updateMonitoringStatus(String deviceId, boolean isMonitoring) {
+        if (token == null) {
+            Log.w(TAG, "Cannot update monitoring status: not logged in");
+            return;
+        }
+        
+        try {
+            JSONObject json = new JSONObject();
+            json.put("device_id", deviceId);
+            json.put("is_monitoring", isMonitoring);
+            
+            RequestBody body = RequestBody.create(json.toString(), JSON);
+            Request request = new Request.Builder()
+                .url(serverUrl + "/client/monitoring-status")
+                .addHeader("Authorization", "Bearer " + token)
+                .post(body)
+                .build();
+            
+            client.newCall(request).enqueue(new Callback() {
+                @Override
+                public void onFailure(Call call, IOException e) {
+                    Log.e(TAG, "Update monitoring status error", e);
+                }
+                
+                @Override
+                public void onResponse(Call call, Response response) throws IOException {
+                    if (response.isSuccessful()) {
+                        Log.d(TAG, "Monitoring status updated: " + (isMonitoring ? "started" : "stopped"));
+                    } else {
+                        Log.e(TAG, "Update monitoring status failed: " + response.code());
+                    }
+                }
+            });
+        } catch (Exception e) {
+            Log.e(TAG, "Update monitoring status error", e);
+        }
+    }
+    
     public interface CommandsCallback {
         void onCommands(List<String> commands);
     }
     
     public interface InternetCallback {
         void onResult(boolean connected);
+    }
+    
+    public interface MonitoringStatusCallback {
+        void onStatus(boolean isMonitoring);
     }
 }

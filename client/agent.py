@@ -465,6 +465,38 @@ class SecurityAgent:
             print(f"[!] Lỗi khi tải geofences: {e}")
             return False
     
+    def update_monitoring_status(self, is_monitoring):
+        """
+        Cập nhật trạng thái giám sát lên server
+        Args:
+            is_monitoring: True = bắt đầu giám sát, False = dừng giám sát
+        """
+        if not self.session_token:
+            print("[!] Chưa đăng nhập. Không thể cập nhật trạng thái giám sát.")
+            return False
+        
+        try:
+            response = requests.post(
+                f"{self.server_url}/api/client/monitoring-status",
+                json={
+                    "device_id": self.device_id,
+                    "is_monitoring": is_monitoring
+                },
+                headers={"Authorization": f"Bearer {self.session_token}"},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                status_text = "bắt đầu" if is_monitoring else "dừng"
+                print(f"[✓] Đã {status_text} giám sát trên server")
+                return True
+            else:
+                print(f"[!] Không thể cập nhật trạng thái giám sát: {response.text}")
+                return False
+        except Exception as e:
+            print(f"[!] Lỗi cập nhật trạng thái giám sát: {e}")
+            return False
+    
     def send_data_to_server(self, data_type, data):
         """
         Gửi dữ liệu đã mã hóa về server
@@ -591,6 +623,30 @@ class SecurityAgent:
         while True:
             poll_count += 1
             try:
+                # Kiểm tra trạng thái giám sát từ Android app
+                # Python client chỉ polling nếu Android app đang giám sát
+                try:
+                    status_response = requests.get(
+                        f"{self.server_url}/api/client/monitoring-status",
+                        headers={"Authorization": f"Bearer {self.session_token}"},
+                        params={"device_id": self.device_id},
+                        timeout=5
+                    )
+                    if status_response.status_code == 200:
+                        status_data = status_response.json()
+                        is_monitoring = status_data.get('is_monitoring', False)
+                        if not is_monitoring:
+                            print("[!] Android app đã dừng giám sát. Client tạm dừng polling...")
+                            print("[*] Chờ app bắt đầu giám sát lại...")
+                            time.sleep(interval * 2)  # Đợi lâu hơn khi app dừng
+                            continue  # Bỏ qua polling lần này
+                    else:
+                        print(f"[!] Không thể kiểm tra trạng thái (status {status_response.status_code})")
+                except Exception as e:
+                    print(f"[!] Lỗi kiểm tra trạng thái: {e}")
+                    # Nếu không kiểm tra được, tiếp tục polling (tương thích ngược)
+                    pass
+                
                 response = requests.get(
                     f"{self.server_url}/api/client/commands",
                     headers={"Authorization": f"Bearer {self.session_token}"},
@@ -743,11 +799,57 @@ def main():
         return
     
     # ============================================
-    # BƯỚC 2: ĐĂNG NHẬP VỚI CONSENT
+    # BƯỚC 2: ĐĂNG NHẬP TẠM THỜI ĐỂ KIỂM TRA TRẠNG THÁI
     # ============================================
-    print("\n[*] Đang đăng nhập với consent...")
+    # Đăng nhập tạm thời để có token kiểm tra trạng thái giám sát
+    print("\n[*] Đang đăng nhập tạm thời để kiểm tra trạng thái...")
     if not agent.authenticate(args.username, args.password, has_consent, consent_timestamp):
         print("[✗] Không thể đăng nhập. Thoát...")
+        return
+    
+    # ============================================
+    # BƯỚC 3: CHỜ ANDROID APP BẬT GIÁM SÁT
+    # ============================================
+    # Python client chỉ hoạt động khi Android app đã bật giám sát
+    # Chờ app bật giám sát trước khi bắt đầu polling
+    print("\n[*] Đang kiểm tra trạng thái giám sát từ Android app...")
+    print("[*] Python client sẽ chờ Android app bật giám sát...")
+    
+    # Chờ Android app bật giám sát
+    max_wait_time = 300  # Tối đa 5 phút
+    check_interval = 5  # Kiểm tra mỗi 5 giây
+    waited_time = 0
+    
+    while waited_time < max_wait_time:
+        try:
+            status_response = requests.get(
+                f"{agent.server_url}/api/client/monitoring-status",
+                headers={"Authorization": f"Bearer {agent.session_token}"},
+                params={"device_id": args.device_id},
+                timeout=5
+            )
+            
+            if status_response.status_code == 200:
+                status_data = status_response.json()
+                is_monitoring = status_data.get('is_monitoring', False)
+                
+                if is_monitoring:
+                    print("[✓] Android app đã bật giám sát!")
+                    print("[✓] Python client sẽ bắt đầu kết nối...")
+                    break
+                else:
+                    print(f"[*] Đang chờ Android app bật giám sát... ({waited_time}/{max_wait_time}s)")
+            else:
+                print(f"[!] Không thể kiểm tra trạng thái (status {status_response.status_code})")
+        except Exception as e:
+            print(f"[!] Lỗi kiểm tra trạng thái: {e}")
+        
+        time.sleep(check_interval)
+        waited_time += check_interval
+    
+    if waited_time >= max_wait_time:
+        print("[✗] Hết thời gian chờ. Android app chưa bật giám sát.")
+        print("[✗] Vui lòng bật giám sát trong Android app và chạy lại Python client.")
         return
     
     # Nếu có flag --poll, chạy polling

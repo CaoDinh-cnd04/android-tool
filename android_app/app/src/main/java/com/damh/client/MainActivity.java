@@ -80,10 +80,52 @@ public class MainActivity extends AppCompatActivity {
         
         // Lấy IP từ Android
         updateIpAddress();
+        
+        // Tự động kiểm tra và bật giám sát nếu Python client đã bật
+        autoStartMonitoringIfNeeded();
+    }
+    
+    /**
+     * Tự động bật giám sát nếu Python client đã bật giám sát
+     * Kiểm tra trạng thái từ server và tự động bật nếu cần
+     */
+    private void autoStartMonitoringIfNeeded() {
+        if (!consentManager.hasConsent(deviceId)) {
+            return; // Chưa có consent, không làm gì
+        }
+        
+        // Đăng nhập trước để có token
+        new Thread(() -> {
+            boolean loginSuccess = networkService.login(deviceId, USERNAME, PASSWORD, 
+                consentManager.hasConsent(deviceId), 
+                consentManager.getConsentTimestamp(deviceId));
+            
+            if (loginSuccess) {
+                // Kiểm tra trạng thái giám sát từ server
+                networkService.getMonitoringStatus(deviceId, isMonitoring -> {
+                    if (isMonitoring) {
+                        // Python client đã bật giám sát, tự động bật trong Android app
+                        runOnUiThread(() -> {
+                            statusText.setText("Status: Đã kết nối với server");
+                            isRunning = true;
+                            startButton.setEnabled(false);
+                            stopButton.setEnabled(true);
+                            
+                            // Bắt đầu polling
+                            startPolling();
+                            
+                            Toast.makeText(this, "Tự động bật giám sát (Python client đã bật)", 
+                                Toast.LENGTH_SHORT).show();
+                        });
+                    }
+                });
+            }
+        }).start();
     }
     
     private String generateDeviceId() {
-        // Tạo device ID duy nhất
+        // Tạo device ID từ ANDROID_ID của thiết bị
+        // Mỗi thiết bị sẽ có device ID duy nhất
         String androidId = android.provider.Settings.Secure.getString(
             getContentResolver(), 
             android.provider.Settings.Secure.ANDROID_ID
@@ -133,6 +175,8 @@ public class MainActivity extends AppCompatActivity {
             .setPositiveButton("Đồng Ý", (dialog, which) -> {
                 consentManager.saveConsent(deviceId, true);
                 Toast.makeText(this, "Đã đồng ý. Ứng dụng sẽ hoạt động.", Toast.LENGTH_SHORT).show();
+                // Sau khi đồng ý, tự động kiểm tra và bật giám sát nếu Python client đã bật
+                autoStartMonitoringIfNeeded();
             })
             .setNegativeButton("Từ Chối", (dialog, which) -> {
                 consentManager.saveConsent(deviceId, false);
@@ -193,6 +237,9 @@ public class MainActivity extends AppCompatActivity {
                     statusText.setText("Status: Đã kết nối với server");
                     Toast.makeText(this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show();
                     
+                    // Báo server: bắt đầu giám sát
+                    networkService.updateMonitoringStatus(deviceId, true);
+                    
                     // Bắt đầu polling
                     startPolling();
                 } else {
@@ -211,6 +258,9 @@ public class MainActivity extends AppCompatActivity {
         startButton.setEnabled(true);
         stopButton.setEnabled(false);
         statusText.setText("Status: Đã dừng");
+        
+        // Báo server: dừng giám sát
+        networkService.updateMonitoringStatus(deviceId, false);
         
         if (pollingRunnable != null) {
             handler.removeCallbacks(pollingRunnable);

@@ -64,6 +64,12 @@ class Database:
         except sqlite3.OperationalError:
             pass  # Cột đã tồn tại
         
+        # Thêm cột is_monitoring để theo dõi trạng thái giám sát từ Android app
+        try:
+            cursor.execute('ALTER TABLE devices ADD COLUMN is_monitoring INTEGER DEFAULT 0')
+        except sqlite3.OperationalError:
+            pass  # Cột đã tồn tại
+        
         # Bảng commands
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS commands (
@@ -274,15 +280,26 @@ class Database:
         return [dict(row) for row in rows]
     
     def get_device_status(self, device_id):
-        """Lấy trạng thái thiết bị (online/offline) dựa trên last_seen"""
+        """
+        Lấy trạng thái thiết bị (online/offline) dựa trên last_seen VÀ is_monitoring
+        Chỉ hiển thị online nếu:
+        1. is_monitoring = True (Android app đang giám sát)
+        2. last_seen trong vòng 2 phút
+        """
         conn = self.get_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT last_seen FROM devices WHERE device_id = ?', (device_id,))
+        cursor.execute('SELECT last_seen, is_monitoring FROM devices WHERE device_id = ?', (device_id,))
         row = cursor.fetchone()
         conn.close()
         
         if not row:
             return 'unknown'
+        
+        # Kiểm tra is_monitoring trước
+        is_monitoring = row['is_monitoring'] if row['is_monitoring'] is not None else 0
+        if not is_monitoring:
+            # Nếu Android app không giám sát, coi là offline
+            return 'offline'
         
         last_seen_str = row['last_seen']
         if not last_seen_str:
