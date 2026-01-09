@@ -208,6 +208,39 @@ def login():
     }), 200
 
 
+@app.route('/api/client/geofences', methods=['GET'])
+@require_auth
+def get_geofences_for_client():
+    """
+    Client: Lấy danh sách geofences đang active
+    Client cần danh sách này để kiểm tra vị trí
+    """
+    device_id = request.args.get('device_id')
+    if not device_id:
+        return jsonify({'error': 'device_id required'}), 400
+    
+    # Kiểm tra consent
+    if not db.has_device_consent(device_id):
+        return jsonify({'error': 'Device consent required'}), 403
+    
+    # Lấy tất cả geofences active
+    geofences = db.get_all_geofences(active_only=True)
+    
+    # Chỉ trả về thông tin cần thiết (không cần created_by)
+    geofences_data = [
+        {
+            'id': g['id'],
+            'name': g['name'],
+            'latitude': g['latitude'],
+            'longitude': g['longitude'],
+            'radius': g['radius']
+        }
+        for g in geofences
+    ]
+    
+    return jsonify({'geofences': geofences_data}), 200
+
+
 @app.route('/api/client/commands', methods=['GET'])
 @require_auth
 def get_commands():
@@ -395,6 +428,38 @@ def receive_client_data():
         # Xử lý dữ liệu theo loại
         file_path = None
         
+        if data_type == 'geofence_alert':
+            # Xử lý geofence alert
+            alert_data = data_content if isinstance(data_content, dict) else json.loads(data_content) if isinstance(data_content, str) else data_content
+            geofence_id = alert_data.get('geofence_id')
+            alert_type = alert_data.get('alert_type')  # 'enter' hoặc 'exit'
+            device_lat = alert_data.get('latitude')
+            device_lon = alert_data.get('longitude')
+            distance = alert_data.get('distance')
+            
+            if geofence_id and alert_type and device_lat and device_lon:
+                # Lưu alert vào database
+                db.save_geofence_alert(geofence_id, device_id, alert_type, device_lat, device_lon, distance)
+                
+                # Ghi audit log
+                db.log_audit(
+                    request.current_user['user_id'],
+                    device_id,
+                    'geofence_alert',
+                    {
+                        'geofence_id': geofence_id,
+                        'alert_type': alert_type,
+                        'latitude': device_lat,
+                        'longitude': device_lon,
+                        'distance': distance
+                    },
+                    get_client_ip()
+                )
+                
+                print(f"[GEOFENCE] Device {device_id} {alert_type} geofence {geofence_id} at ({device_lat}, {device_lon}), distance: {distance}m")
+            
+            return jsonify({'message': 'Geofence alert received'}), 200
+        
         if data_type == 'screenshot':
             # Lưu ảnh screenshot
             screenshot_bytes = base64.b64decode(data_content)
@@ -559,6 +624,93 @@ def get_audit_logs():
                 pass
     
     return jsonify({'logs': logs}), 200
+
+
+@app.route('/api/admin/geofences', methods=['POST'])
+@require_auth
+@require_role('admin')
+def create_geofence():
+    """
+    Admin: Tạo geofence mới
+    Body: {name, latitude, longitude, radius}
+    """
+    data = request.get_json()
+    name = data.get('name')
+    latitude = data.get('latitude')
+    longitude = data.get('longitude')
+    radius = data.get('radius')  # Bán kính tính bằng mét
+    
+    if not all([name, latitude, longitude, radius]):
+        return jsonify({'error': 'name, latitude, longitude, and radius are required'}), 400
+    
+    if not isinstance(radius, (int, float)) or radius <= 0:
+        return jsonify({'error': 'radius must be a positive number'}), 400
+    
+    # Tạo geofence
+    geofence_id = db.create_geofence(name, latitude, longitude, radius, request.current_user['user_id'])
+    
+    # Ghi audit log
+    db.log_audit(
+        request.current_user['user_id'],
+        None,
+        'geofence_created',
+        {'geofence_id': geofence_id, 'name': name, 'latitude': latitude, 'longitude': longitude, 'radius': radius},
+        get_client_ip()
+    )
+    
+    return jsonify({
+        'message': 'Geofence created successfully',
+        'geofence_id': geofence_id
+    }), 201
+
+
+@app.route('/api/admin/geofences', methods=['GET'])
+@require_auth
+@require_role('admin')
+def list_geofences():
+    """
+    Admin: Lấy danh sách tất cả geofences
+    """
+    active_only = request.args.get('active_only', 'true').lower() == 'true'
+    geofences = db.get_all_geofences(active_only=active_only)
+    
+    return jsonify({'geofences': geofences}), 200
+
+
+@app.route('/api/admin/geofences/<int:geofence_id>', methods=['DELETE'])
+@require_auth
+@require_role('admin')
+def delete_geofence(geofence_id):
+    """
+    Admin: Xóa geofence
+    """
+    if db.delete_geofence(geofence_id):
+        # Ghi audit log
+        db.log_audit(
+            request.current_user['user_id'],
+            None,
+            'geofence_deleted',
+            {'geofence_id': geofence_id},
+            get_client_ip()
+        )
+        return jsonify({'message': 'Geofence deleted successfully'}), 200
+    else:
+        return jsonify({'error': 'Geofence not found'}), 404
+
+
+@app.route('/api/admin/geofence-alerts', methods=['GET'])
+@require_auth
+@require_role('admin')
+def get_geofence_alerts():
+    """
+    Admin: Lấy geofence alerts
+    """
+    limit = int(request.args.get('limit', 50))
+    device_id = request.args.get('device_id')
+    
+    alerts = db.get_geofence_alerts(limit=limit, device_id=device_id)
+    
+    return jsonify({'alerts': alerts}), 200
 
 
 @app.route('/api/admin/files/<path:filename>', methods=['GET'])

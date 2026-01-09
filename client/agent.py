@@ -35,6 +35,8 @@ class SecurityAgent:
         self.encryption_key = None
         self.nonce_counter = 0
         self.consent_manager = ConsentManager()  # Quản lý consent
+        self.geofences = []  # Danh sách geofences
+        self.geofence_states = {}  # Trạng thái: device đang ở trong geofence nào {geofence_id: True/False}
         
     def generate_encryption_key(self, password):
         """
@@ -288,13 +290,68 @@ class SecurityAgent:
     
     def get_location(self):
         """
-        Lấy vị trí thiết bị (mô phỏng)
-        Trong thực tế, sẽ dùng GPS hoặc IP geolocation
+        Lấy vị trí thiết bị thực tế
+        Ưu tiên: Android emulator (qua ADB) > IP geolocation > Mô phỏng
         """
-        # Mô phỏng vị trí (có thể dùng IP geolocation API thực tế)
-        import random
+        # ============================================
+        # BƯỚC 1: Thử lấy từ Android emulator qua ADB
+        # ============================================
+        if 'ANDROID' in self.device_id.upper() or 'EMU' in self.device_id.upper():
+            try:
+                import subprocess
+                # Lấy vị trí từ Android emulator qua ADB
+                result = subprocess.run(
+                    ['adb', 'shell', 'dumpsys', 'location'],
+                    capture_output=True,
+                    text=True,
+                    timeout=5
+                )
+                
+                if result.returncode == 0:
+                    # Parse output để lấy GPS location (nếu có)
+                    # Note: Android emulator có thể không có GPS thật
+                    # Nên sẽ fallback về IP geolocation
+                    print("[*] Đang thử lấy vị trí từ Android emulator...")
+            except (subprocess.TimeoutExpired, FileNotFoundError, Exception) as e:
+                # ADB không khả dụng hoặc không có Android emulator
+                pass
         
-        # Tọa độ mô phỏng (Hà Nội)
+        # ============================================
+        # BƯỚC 2: Lấy từ IP geolocation (máy host)
+        # ============================================
+        try:
+            # Lấy IP của máy host (Windows) - KHÔNG phải IP của Android emulator
+            response = requests.get('http://ip-api.com/json/', timeout=5)
+            if response.status_code == 200:
+                data = response.json()
+                if data.get('status') == 'success':
+                    latitude = data.get('lat')
+                    longitude = data.get('lon')
+                    city = data.get('city', 'Unknown')
+                    country = data.get('country', 'Unknown')
+                    ip_address = data.get('query', 'Unknown')
+                    
+                    # Ghi chú: IP này là IP của máy Windows, không phải Android emulator
+                    print(f"[*] Lấy vị trí từ IP geolocation (IP máy host: {ip_address})")
+                    
+                    return {
+                        "latitude": round(latitude, 6),
+                        "longitude": round(longitude, 6),
+                        "accuracy": 1000,  # IP geolocation có độ chính xác ~1km
+                        "timestamp": datetime.now().isoformat(),
+                        "device_id": self.device_id,
+                        "source": "ip_geolocation_host",  # Ghi chú: từ máy host
+                        "city": city,
+                        "country": country,
+                        "ip": ip_address,
+                        "note": "IP từ máy Windows host, không phải từ Android emulator"
+                    }
+        except Exception as e:
+            print(f"[!] Không thể lấy vị trí từ IP geolocation: {e}")
+        
+        # Fallback: Mô phỏng vị trí nếu API không hoạt động
+        import random
+        print("[!] Sử dụng vị trí mô phỏng (API không khả dụng)")
         latitude = 21.0285 + random.uniform(-0.1, 0.1)
         longitude = 105.8542 + random.uniform(-0.1, 0.1)
         
@@ -304,8 +361,109 @@ class SecurityAgent:
             "accuracy": round(random.uniform(10, 50), 2),
             "timestamp": datetime.now().isoformat(),
             "device_id": self.device_id,
-            "source": "simulated_gps"
+            "source": "simulated_fallback"
         }
+    
+    def haversine_distance(self, lat1, lon1, lat2, lon2):
+        """
+        Tính khoảng cách giữa 2 điểm địa lý bằng công thức Haversine
+        Args:
+            lat1, lon1: Tọa độ điểm 1
+            lat2, lon2: Tọa độ điểm 2
+        Returns:
+            float: Khoảng cách tính bằng mét
+        """
+        import math
+        
+        # Bán kính Trái Đất (mét)
+        R = 6371000
+        
+        # Chuyển độ sang radian
+        phi1 = math.radians(lat1)
+        phi2 = math.radians(lat2)
+        delta_phi = math.radians(lat2 - lat1)
+        delta_lambda = math.radians(lon2 - lon1)
+        
+        # Công thức Haversine
+        a = math.sin(delta_phi / 2) ** 2 + \
+            math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+        
+        distance = R * c
+        return distance
+    
+    def check_geofences(self, latitude, longitude):
+        """
+        Kiểm tra vị trí có nằm trong geofence nào không
+        Args:
+            latitude: Vĩ độ hiện tại
+            longitude: Kinh độ hiện tại
+        Returns:
+            list: Danh sách geofences mà device đang ở trong/ra ngoài
+        """
+        alerts = []
+        
+        for geofence in self.geofences:
+            geofence_id = geofence['id']
+            geofence_lat = geofence['latitude']
+            geofence_lon = geofence['longitude']
+            radius = geofence['radius']
+            
+            # Tính khoảng cách đến tâm geofence
+            distance = self.haversine_distance(latitude, longitude, geofence_lat, geofence_lon)
+            
+            # Kiểm tra device có trong geofence không
+            is_inside = distance <= radius
+            
+            # Lấy trạng thái trước đó
+            was_inside = self.geofence_states.get(geofence_id, False)
+            
+            # Nếu trạng thái thay đổi, tạo alert
+            if is_inside != was_inside:
+                alert_type = 'enter' if is_inside else 'exit'
+                alerts.append({
+                    'geofence_id': geofence_id,
+                    'geofence_name': geofence['name'],
+                    'alert_type': alert_type,
+                    'latitude': latitude,
+                    'longitude': longitude,
+                    'distance': round(distance, 2)
+                })
+                
+                # Cập nhật trạng thái
+                self.geofence_states[geofence_id] = is_inside
+                
+                print(f"[GEOFENCE] Device {self.device_id} {alert_type} geofence '{geofence['name']}' (ID: {geofence_id})")
+                print(f"         Distance: {distance:.2f}m, Radius: {radius}m")
+        
+        return alerts
+    
+    def load_geofences(self):
+        """
+        Tải danh sách geofences từ server
+        """
+        if not self.session_token:
+            return False
+        
+        try:
+            response = requests.get(
+                f"{self.server_url}/api/client/geofences",
+                headers={"Authorization": f"Bearer {self.session_token}"},
+                params={"device_id": self.device_id},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                self.geofences = data.get('geofences', [])
+                print(f"[✓] Đã tải {len(self.geofences)} geofences")
+                return True
+            else:
+                print(f"[!] Không thể tải geofences: {response.status_code}")
+                return False
+        except Exception as e:
+            print(f"[!] Lỗi khi tải geofences: {e}")
+            return False
     
     def send_data_to_server(self, data_type, data):
         """
@@ -411,6 +569,7 @@ class SecurityAgent:
         """
         Polling để nhận lệnh từ server
         Có xử lý offline và retry
+        Tích hợp kiểm tra geofence
         """
         if not self.session_token:
             print("[✗] Chưa đăng nhập. Vui lòng authenticate trước.")
@@ -418,10 +577,19 @@ class SecurityAgent:
         
         print(f"[*] Bắt đầu polling lệnh từ server (interval: {interval}s)...")
         
+        # Tải geofences khi bắt đầu polling
+        self.load_geofences()
+        
+        # Nếu có geofences, bắt đầu kiểm tra định kỳ
+        geofence_check_interval = 10  # Kiểm tra geofence mỗi 10 giây
+        last_geofence_check = 0
+        
         consecutive_errors = 0
         max_retries = 3
+        poll_count = 0
         
         while True:
+            poll_count += 1
             try:
                 response = requests.get(
                     f"{self.server_url}/api/client/commands",
@@ -451,6 +619,38 @@ class SecurityAgent:
                                     break
                             except Exception as e:
                                 print(f"[!] Không thể đánh dấu lệnh hoàn thành: {e}")
+                    
+                    # ============================================
+                    # KIỂM TRA GEOFENCE (mỗi geofence_check_interval giây)
+                    # ============================================
+                    if len(self.geofences) > 0 and (poll_count * interval) >= (last_geofence_check + geofence_check_interval):
+                        try:
+                            # Lấy vị trí hiện tại
+                            location = self.get_location()
+                            lat = location['latitude']
+                            lon = location['longitude']
+                            
+                            # Kiểm tra geofences
+                            alerts = self.check_geofences(lat, lon)
+                            
+                            # Gửi alerts nếu có
+                            for alert in alerts:
+                                alert_data = {
+                                    'geofence_id': alert['geofence_id'],
+                                    'alert_type': alert['alert_type'],
+                                    'latitude': lat,
+                                    'longitude': lon,
+                                    'distance': alert['distance']
+                                }
+                                self.send_data_to_server('geofence_alert', alert_data)
+                            
+                            last_geofence_check = poll_count * interval
+                        except Exception as e:
+                            print(f"[!] Lỗi khi kiểm tra geofence: {e}")
+                    
+                    # Reload geofences mỗi 60 giây (để cập nhật nếu admin thêm/xóa)
+                    if poll_count * interval >= 60 and (poll_count * interval) % 60 == 0:
+                        self.load_geofences()
                 elif response.status_code == 401:
                     print("[✗] Token hết hạn. Cần đăng nhập lại.")
                     print("[*] Vui lòng dừng client và chạy lại.")

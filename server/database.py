@@ -92,6 +92,36 @@ class Database:
             )
         ''')
         
+        # Bảng geofences (Hàng rào địa lý)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS geofences (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                radius REAL NOT NULL,
+                created_by INTEGER,
+                created_at TEXT NOT NULL,
+                is_active INTEGER DEFAULT 1,
+                FOREIGN KEY (created_by) REFERENCES users(id)
+            )
+        ''')
+        
+        # Bảng geofence_alerts (Cảnh báo geofence)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS geofence_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                geofence_id INTEGER NOT NULL,
+                device_id TEXT NOT NULL,
+                alert_type TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                distance REAL,
+                timestamp TEXT NOT NULL,
+                FOREIGN KEY (geofence_id) REFERENCES geofences(id)
+            )
+        ''')
+        
         # Bảng monitoring_data
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS monitoring_data (
@@ -360,6 +390,141 @@ class Database:
         params.append(limit)
         
         cursor.execute(query, params)
+        rows = cursor.fetchall()
+        conn.close()
+        return [dict(row) for row in rows]
+    
+    def create_geofence(self, name, latitude, longitude, radius, created_by):
+        """
+        Tạo geofence mới
+        Args:
+            name: Tên geofence
+            latitude: Vĩ độ
+            longitude: Kinh độ
+            radius: Bán kính (mét)
+            created_by: User ID tạo geofence
+        Returns:
+            int: ID của geofence mới tạo
+        """
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            INSERT INTO geofences (name, latitude, longitude, radius, created_by, created_at, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+        ''', (name, latitude, longitude, radius, created_by, datetime.now().isoformat()))
+        
+        conn.commit()
+        geofence_id = cursor.lastrowid
+        conn.close()
+        return geofence_id
+    
+    def get_all_geofences(self, active_only=True):
+        """
+        Lấy tất cả geofences
+        Args:
+            active_only: Chỉ lấy geofences đang active
+        Returns:
+            list: Danh sách geofences
+        """
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        
+        if active_only:
+            cursor.execute('''
+                SELECT g.*, u.username as created_by_username
+                FROM geofences g
+                LEFT JOIN users u ON g.created_by = u.id
+                WHERE g.is_active = 1
+                ORDER BY g.created_at DESC
+            ''')
+        else:
+            cursor.execute('''
+                SELECT g.*, u.username as created_by_username
+                FROM geofences g
+                LEFT JOIN users u ON g.created_by = u.id
+                ORDER BY g.created_at DESC
+            ''')
+        
+        rows = cursor.fetchall()
+        conn.close()
+        return [dict(row) for row in rows]
+    
+    def delete_geofence(self, geofence_id):
+        """
+        Xóa geofence (soft delete - set is_active = 0)
+        Args:
+            geofence_id: ID của geofence
+        Returns:
+            bool: True nếu thành công
+        """
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            UPDATE geofences SET is_active = 0 WHERE id = ?
+        ''', (geofence_id,))
+        
+        conn.commit()
+        conn.close()
+        return True
+    
+    def save_geofence_alert(self, geofence_id, device_id, alert_type, latitude, longitude, distance):
+        """
+        Lưu geofence alert
+        Args:
+            geofence_id: ID của geofence
+            device_id: ID của thiết bị
+            alert_type: 'enter' hoặc 'exit'
+            latitude: Vĩ độ của thiết bị
+            longitude: Kinh độ của thiết bị
+            distance: Khoảng cách đến tâm geofence (mét)
+        Returns:
+            int: ID của alert mới tạo
+        """
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            INSERT INTO geofence_alerts (geofence_id, device_id, alert_type, latitude, longitude, distance, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        ''', (geofence_id, device_id, alert_type, latitude, longitude, distance, datetime.now().isoformat()))
+        
+        conn.commit()
+        alert_id = cursor.lastrowid
+        conn.close()
+        return alert_id
+    
+    def get_geofence_alerts(self, limit=50, device_id=None):
+        """
+        Lấy geofence alerts
+        Args:
+            limit: Số lượng alerts tối đa
+            device_id: Lọc theo device_id (tùy chọn)
+        Returns:
+            list: Danh sách alerts
+        """
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        
+        if device_id:
+            cursor.execute('''
+                SELECT a.*, g.name as geofence_name, g.latitude as geofence_lat, g.longitude as geofence_lon
+                FROM geofence_alerts a
+                JOIN geofences g ON a.geofence_id = g.id
+                WHERE a.device_id = ?
+                ORDER BY a.timestamp DESC
+                LIMIT ?
+            ''', (device_id, limit))
+        else:
+            cursor.execute('''
+                SELECT a.*, g.name as geofence_name, g.latitude as geofence_lat, g.longitude as geofence_lon
+                FROM geofence_alerts a
+                JOIN geofences g ON a.geofence_id = g.id
+                ORDER BY a.timestamp DESC
+                LIMIT ?
+            ''', (limit,))
+        
         rows = cursor.fetchall()
         conn.close()
         return [dict(row) for row in rows]
